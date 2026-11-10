@@ -44,15 +44,15 @@
 		"@0-v-0/git-hooks": "file:../git-hooks",
 		"@secretlint/node": "^13.1.0",
 		"@secretlint/secretlint-rule-preset-recommend": "^13.1.0",
-		"@types/node": "^26.6.6",
+		"@types/node": "^26.6.12",
 		"eslint-plugin-eslint-comments": "^3.2.0",
-		"eslint-plugin-n": "^18.5.0",
+		"eslint-plugin-n": "^18.6.0",
 		"eslint-plugin-regexp": "^3.3.3",
-		"eslint-plugin-sonarjs": "^4.2.2",
+		"eslint-plugin-sonarjs": "^4.2.3",
 		"eslint-plugin-unicorn": "^78.0.0",
-		"oxlint": "^1.93.0",
-		"oxlint-tsgolint": "^7.0.2006",
-		"typescript": "^7.0.2"
+		"oxlint": "^1.98.0",
+		"oxlint-tsgolint": "^7.1.2000",
+		"typescript": "^7.1.2"
 	},
 	"@0-v-0/git-hooks": {
 		"ignorePaths": [
