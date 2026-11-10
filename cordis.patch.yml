@@ -53,10 +53,25 @@
         # Drive roots (D:\) are refused. Roll back with
         # `icacls <root> /remove:g "<user>". Default true.
         grantFallback: true
-        # Background full-tree capability back-fill: after the shallow
-        # root-level pass, walk the whole tree (icacls <root> /T, async) and
-        # back-fill hardened subdirs at any depth — node_modules/.git internals
-        # included (the fix-delete-acl.ts --all equivalent). Fire-and-forget,
-        # never on the command path; one run per workspace per probeCooldownMs.
-        # Default true.
+        # Background full-tree capability back-fill: the shallow root-level
+        # repair runs on the command path BEFORE each command (with the
+        # deterministic write SID on a workspace's first command, since the
+        # seam's grant does not exist yet), then after each command the full
+        # tree is walked (icacls <root> /T, async) and hardened subdirs at any
+        # depth are back-filled — node_modules/.git internals included (the
+        # fix-delete-acl.ts --all equivalent). Fire-and-forget, never on the
+        # command path; one run per workspace per probeCooldownMs. Default true.
         deepScan: true
+        # Background protected-DACL back-fill (upstream #8409 defect A / #423):
+        # a subdirectory whose DACL is protected (SE_DACL_PROTECTED — from
+        # `icacls /inheritance:r`, an ACL-preserving copy or a backup restore)
+        # never inherits the workspace grant, so the confined token is denied
+        # inside it forever. Root-level hits are repaired on the command path
+        # before the command (same deterministic-SID derivation as the
+        # capability pass); the full tree is swept after each command. The pass
+        # walks the tree with PowerShell `Get-Acl` (icacls cannot show the
+        # protected flag) and applies the root's three edits to each such
+        # directory through the official AclWriteGrant, so
+        # the directory keeps its protected DACL. Fire-and-forget, one run per
+        # workspace per probeCooldownMs. Default true.
+        protectedDaclScan: true

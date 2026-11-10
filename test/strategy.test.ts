@@ -13,6 +13,7 @@ import {
 	resolveConfig,
 	resolveSandboxScript,
 } from '../src/index.ts'
+import { runPostCommandPasses, runPreCommandPasses } from '../src/background.ts'
 import { SCRATCH_ROOT } from './scratch.ts'
 
 function wait(ms: number): Promise<void> {
@@ -205,34 +206,130 @@ test('decideWorkspace: cooldown expiry re-decides', async () => {
 	assert.equal(repairs, 0)
 })
 
-test('decideWorkspace: background deep scan runs once per cooldown, fire-and-forget', async () => {
+test('decideWorkspace: never schedules grant-dependent passes before the command', async () => {
 	const opts = resolveConfig({ probeCooldownMs: 60000 })
 	const state = makeRecoveryState()
 	let deepCalls = 0
 	const deepRunner = async () => {
 		deepCalls += 1
-		await wait(5)
-		return { fixed: ['ws/node_modules/pkg'], skipped: 0 }
+		return { fixed: [], skipped: 0 }
 	}
-	const base = { deepRunner, labelProbe: () => false, probe: async () => ({ large: false, objects: 1 }), runner: async () => ({ ok: true }) }
-	// First decision schedules the background scan (not awaited by design).
-	await decideWorkspace('R', opts, state, base)
-	// Second decision inside the cooldown: no new schedule.
-	await decideWorkspace('R', opts, state, base)
+	await decideWorkspace('R', opts, state, {
+		deepRunner,
+		labelProbe: () => false,
+		probe: async () => ({ large: false, objects: 1 }),
+		runner: async () => ({ ok: true }),
+	})
 	await wait(20)
-	assert.equal(deepCalls, 1)
-	// deepScan: false disables it entirely.
-	const offState = makeRecoveryState()
-	let offCalls = 0
-	await decideWorkspace('R', resolveConfig({ deepScan: false }), offState, {
-		...base,
-		deepRunner: async () => {
-			offCalls += 1
+	// The seam has not granted the workspace yet: decideWorkspace must not run
+	// the back-fill that needs the capability SID.
+	assert.equal(deepCalls, 0)
+})
+
+test('deriveWorkspaceWriteSid: deterministic, canonical, official shape', async () => {
+	const { deriveWorkspaceWriteSid } = await import('../src/protected-dacl-repair.ts')
+	const dir = mkdtempSync(join(SCRATCH_ROOT, 'dsh-sid-'))
+	try {
+		const sid = deriveWorkspaceWriteSid(dir)
+		assert.match(sid, /^S-1-4-\d+-\d+$/)
+		// Same directory, spelled with a trailing separator -> same SID.
+		assert.equal(deriveWorkspaceWriteSid(`${dir}\\`), sid)
+		assert.equal(deriveWorkspaceWriteSid(dir.toUpperCase()), sid)
+		// Different directory -> different SID.
+		assert.notEqual(deriveWorkspaceWriteSid(SCRATCH_ROOT), sid)
+	} finally {
+		rmSync(dir, { force: true, recursive: true })
+	}
+})
+
+test('runPreCommandPasses: derives the SID before the first grant, repairs, then cools down', async () => {
+	const opts = resolveConfig({ probeCooldownMs: 60000 })
+	const state = makeRecoveryState()
+	let capabilityCalls = 0
+	let protectedCalls: Array<string | undefined> = []
+	const hooks = {
+		capabilityRepairer: () => {
+			capabilityCalls += 1
 			return { fixed: [], skipped: 0 }
 		},
-	})
-	await wait(5)
-	assert.equal(offCalls, 0)
+		protectedShallowRunner: async (_root: string, passOpts: { sid?: string }) => {
+			protectedCalls.push(passOpts.sid)
+			return { fixed: [], errors: [], seen: 0 }
+		},
+		capabilitySid: () => '',
+	}
+	// Read-only / ungranted: nothing to do without a workspace-write spec.
+	await runPreCommandPasses('R', opts, state, hooks, Date.now(), false)
+	assert.equal(capabilityCalls, 0)
+	assert.equal(protectedCalls.length, 0)
+	// workspace-write spec: the derived SID stands in for the missing grant.
+	await runPreCommandPasses('R', opts, state, hooks, Date.now(), true)
+	assert.equal(capabilityCalls, 1)
+	assert.equal(protectedCalls.length, 1)
+	assert.match(protectedCalls[0] ?? '', /^S-1-4-\d+-\d+$/)
+	// Cooldown: a second command in the window does no extra work.
+	await runPreCommandPasses('R', opts, state, hooks, Date.now(), true)
+	assert.equal(capabilityCalls, 1)
+	// Once the seam has granted the workspace, the root's own SID wins.
+	const grantedState = makeRecoveryState()
+	const grantedSids: string[] = []
+	await runPreCommandPasses(
+		'R',
+		opts,
+		grantedState,
+		{
+			...hooks,
+			capabilitySid: () => 'S-1-4-7-8',
+			protectedShallowRunner: async (_root: string, passOpts: { sid?: string }) => {
+				grantedSids.push(passOpts.sid ?? '')
+				return { fixed: [], errors: [], seen: 0 }
+			},
+		},
+		Date.now(),
+		true,
+	)
+	assert.deepEqual(grantedSids, ['S-1-4-7-8'])
+})
+
+test('runPostCommandPasses: skips while the workspace has no capability grant, then runs once', async () => {
+	const opts = resolveConfig({ probeCooldownMs: 60000 })
+	const state = makeRecoveryState()
+	let deepCalls = 0
+	let protectedCalls = 0
+	let sid = ''
+	const hooks = {
+		deepRunner: async () => {
+			deepCalls += 1
+			return { fixed: [], skipped: 0 }
+		},
+		protectedRunner: async () => {
+			protectedCalls += 1
+			return { fixed: [], errors: [], seen: 0 }
+		},
+		capabilitySid: () => sid,
+	}
+	// Before the command: no grant -> nothing to back-fill, no cooldown burned.
+	runPostCommandPasses('R', opts, state, hooks, Date.now())
+	await wait(20)
+	assert.equal(deepCalls, 0)
+	assert.equal(protectedCalls, 0)
+	// After the command: the grant exists -> both passes fire once.
+	sid = 'S-1-4-1-2'
+	runPostCommandPasses('R', opts, state, hooks, Date.now())
+	await wait(20)
+	assert.equal(deepCalls, 1)
+	assert.equal(protectedCalls, 1)
+	// Inside the cooldown: no repeat.
+	runPostCommandPasses('R', opts, state, hooks, Date.now())
+	await wait(20)
+	assert.equal(deepCalls, 1)
+	assert.equal(protectedCalls, 1)
+	// deepScan/protectedDaclScan off: never scheduled.
+	const offOpts = resolveConfig({ deepScan: false, protectedDaclScan: false })
+	runPostCommandPasses('R2', offOpts, makeRecoveryState(), { ...hooks, capabilitySid: () => 'S-1-4-1-2' }, Date.now())
+	await wait(20)
+	assert.equal(deepCalls, 1)
+	assert.equal(protectedCalls, 1)
 })
 
 test('pickPreloadPath returns a preload path; build ships preload.cjs next to index.js', () => {
@@ -310,3 +407,5 @@ test('resolveSandboxScript returns null without the sandbox package', () => {
 		rmSync(tmp, { force: true, recursive: true })
 	}
 })
+
+

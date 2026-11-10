@@ -143,6 +143,39 @@ test('apply: no shell service or disabled -> inert', async () => {
 	assert.equal(await ctx.shell.execute({ command: 'x' }), 'orig')
 })
 
+test('apply: grant-dependent back-fill runs after the command, never before', async () => {
+	const order: string[] = []
+	const shell = {
+		execute: async (_spec: unknown) => {
+			order.push('command')
+			return 'ok'
+		},
+	}
+	let deep = 0
+	apply(
+		{ shell },
+		{ lowLabelRepair: false },
+		{
+			capabilitySid: () => 'S-1-4-1-2',
+			deepRunner: async () => {
+				order.push('deep')
+				deep += 1
+				return { fixed: [], skipped: 0 }
+			},
+			protectedRunner: async () => {
+				order.push('protected')
+				return { fixed: [], errors: [], seen: 0 }
+			},
+			runner: async () => ({ ok: true }),
+		},
+	)
+	assert.equal(await shell.execute({ command: 'x', workdir: WS }), 'ok')
+	await new Promise((r) => setTimeout(r, 30))
+	assert.equal(order[0], 'command')
+	assert.equal(deep, 1)
+	assert.ok(order.includes('protected'))
+})
+
 test('apply: run-only shells are wrapped via the run fallback', async () => {
 	let calls = 0
 	const shell = {
