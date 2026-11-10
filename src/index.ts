@@ -31,6 +31,8 @@ import { existsSync, mkdirSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
+import type { CapabilityRepairOutcome } from './capability-repair.ts'
+import type { ProtectedDaclOutcome } from './protected-dacl-repair.ts'
 import type {
 	CtxLike,
 	RepairConfig,
@@ -39,16 +41,15 @@ import type {
 	ResolvedConfig,
 	ShellSpec,
 } from './types.ts'
-import { installPatch, loadPreload, sweepStaleTempArtifacts } from './patch.ts'
-import { probeWorkspaceSize, type ProbeResult } from './size-probe.ts'
-import type { CapabilityRepairOutcome } from './capability-repair.ts'
-import { defaultRepoRoots, defaultStoreDirs, type LowLabelOutcome } from './low-label-repair.ts'
 import {
-	backfillCapabilitySids,
-	scheduleDeepScan,
+	runPostCommandPasses,
+	runPreCommandPasses,
 	scheduleRelink,
 	scheduleStoreRepair,
 } from './background.ts'
+import { defaultRepoRoots, defaultStoreDirs, type LowLabelOutcome } from './low-label-repair.ts'
+import { installPatch, loadPreload, sweepStaleTempArtifacts } from './patch.ts'
+import { probeWorkspaceSize, type ProbeResult } from './size-probe.ts'
 
 export const name = 'dsh-grantwrite-patch'
 export const inject = { shell: null } // optional: no shell composition -> inert
@@ -91,9 +92,7 @@ export function resolveDshHome(env: Record<string, string | undefined> = process
 	return path.resolve(expandHomePath(base))
 }
 
-/**
- * Resolve bases for Node package resolution: the DSH server entry, then cwd.
- */
+/** Candidate bases for resolving the host packages. */
 function defaultBases(): string[] {
 	const bases: string[] = []
 	if (typeof process.argv[1] === 'string' && process.argv[1]) {
@@ -164,6 +163,7 @@ export function resolveConfig(config: RepairConfig = {}): ResolvedConfig {
 		outDir: path.join(resolveDshHome(), 'grantwrite-patch'),
 		probeCooldownMs: 3600000,
 		probeTimeoutMs: 10000,
+		protectedDaclScan: true,
 		relinkCooldownMs: 60000,
 		repairTimeoutMs: 120000,
 		repoScanRoots: defaultRepoRoots(),
@@ -377,6 +377,10 @@ export interface RecoveryState {
 	deepScanned: Map<string, number>
 	// One in-flight background deep scan per root; concurrent calls share it.
 	deepInFlight: Map<string, Promise<void>>
+	// Last protected-DACL scan timestamp per root (probeCooldownMs window).
+	protectedScanned: Map<string, number>
+	// One in-flight protected-DACL scan per root; concurrent calls share it.
+	protectedInFlight: Map<string, Promise<void>>
 	// Last Low-label node_modules relink timestamp per root.
 	relinked: Map<string, number>
 	// One in-flight relink per root; concurrent calls share it.
@@ -391,6 +395,8 @@ export function makeRecoveryState(): RecoveryState {
 		deepScanned: new Map(),
 		inflight: new Map(),
 		lastRepair: new Map(),
+		protectedInFlight: new Map(),
+		protectedScanned: new Map(),
 		relinkInFlight: new Map(),
 		relinked: new Map(),
 	}
@@ -440,10 +446,29 @@ export interface ApplyDeps {
 	/** Background full-tree capability back-fill; tests stub this to avoid
 	 * real icacls /T spawns. Defaults to repairCapabilityTreeDeep. */
 	deepRunner?: (root: string, opts: { timeoutMs?: number }) => Promise<CapabilityRepairOutcome>
+	/** Background full-tree protected-DACL back-fill; tests stub this to avoid
+	 * real PowerShell walks. Defaults to repairProtectedDaclTreeDeep. */
+	protectedRunner?: (root: string, opts: { timeoutMs?: number }) => Promise<ProtectedDaclOutcome>
+	/** Shallow (root children only) protected-DACL back-fill on the command
+	 * path; tests stub this. Defaults to repairProtectedDaclTree(recurse:false). */
+	protectedShallowRunner?: (
+		root: string,
+		opts: { timeoutMs?: number; sid?: string },
+	) => Promise<ProtectedDaclOutcome>
+	/** Shallow capability back-fill on the command path; tests stub this.
+	 * Defaults to repairCapabilityTree. */
+	capabilityRepairer?: (
+		root: string,
+		opts: { timeoutMs?: number },
+	) => Promise<CapabilityRepairOutcome> | CapabilityRepairOutcome
 	/** Low-label node_modules relink; tests stub this. Defaults to relinkNodeModules. */
 	relinker?: (root: string, opts?: {}) => Promise<LowLabelOutcome>
 	/** Background store repair; tests stub this. Defaults to repairStore. */
 	storeRepairer?: (opts?: {}) => Promise<LowLabelOutcome>
+	/** Workspace capability SID reader; tests stub this. Empty string means the
+	 * sandbox seam has not granted this workspace yet. Defaults to the in-process
+	 * SDDL reader from protected-dacl-repair. */
+	capabilitySid?: (root: string) => string
 }
 
 /**
@@ -452,6 +477,11 @@ export interface ApplyDeps {
  * proactive persistent ACL repair so it does not pay the full-tree DACL
  * propagation on every restart. Failures never throw — the FFI patch carries
  * the command either way.
+ *
+ * This runs BEFORE the command, i.e. before the sandbox seam materializes the
+ * workspace capability grant: the grant-dependent passes (capability / deep /
+ * protected-DACL back-fill) cannot see a capability SID here and therefore run
+ * from the post-command hook instead ({@link runPostCommandPasses}).
  */
 export async function decideWorkspace(
 	root: string,
@@ -468,11 +498,9 @@ export async function decideWorkspace(
 		return
 	}
 
-	// Background passes first (see background.ts): none may block the command
-	// path, and the capability back-fill is label-independent (dsh #423/#9559),
-	// so it must run even in a strict environment.
-	backfillCapabilitySids(root, opts, state, now)
-	scheduleDeepScan(root, opts, state, hooks, now)
+	// Background passes that do NOT need the workspace capability grant: the
+	// Low-label relink repairs node_modules before the command runs so the
+	// command itself sees clean inodes.
 	scheduleRelink(root, opts, state, hooks, now)
 
 	let label: boolean | null = null
@@ -612,37 +640,64 @@ export function apply(ctx: CtxLike, config: RepairConfig = {}, deps: ApplyDeps =
 		}
 	}
 
-	shell[method] = wrapShell(orig, { opts, runner, state }, { labelProbe, probe })
+	shell[method] = wrapShell(orig, {
+		opts,
+		runner,
+		state,
+		collaborators: { ...deps, labelProbe, probe, runner },
+	})
 }
 
-/** Config + per-root state + runner shared by the wrapped command's two paths. */
+/** Config + per-root state + runner + injectable passes shared by the wrapped command. */
 interface ShellContext {
 	opts: ResolvedConfig
 	state: RecoveryState
 	runner: RepairRunner
+	/** Resolved collaborators (the injected deps with the real defaults filled in). */
+	collaborators: ApplyDeps
 }
 
 /**
- * The wrapped command: pre-decide the workspace (auto mode), then carry the
- * command; on a grantWrite failure repair the ACL and retry invisibly, else
- * rethrow the original error.
+ * The wrapped command: pre-decide the workspace (auto mode), carry the command,
+ * and run the grant-dependent back-fill passes once the seam has materialized
+ * its workspace grant; on a grantWrite failure repair the ACL and retry
+ * invisibly, else rethrow the original error.
  */
 function wrapShell(
 	orig: (spec: ShellSpec) => Promise<unknown>,
 	ctx: ShellContext,
-	hooks: { labelProbe: LabelProbe; probe: SizeProbe },
 ): (spec: ShellSpec) => Promise<unknown> {
 	return async (spec: ShellSpec): Promise<unknown> => {
-		if (ctx.opts.mode === 'auto') {
-			const root = resolveRoot(spec)
-			if (root !== undefined) {
-				await decideWorkspace(root, ctx.opts, ctx.state, { ...hooks, runner: ctx.runner })
-			}
-		}
+		const root = resolveRoot(spec)
+		const auto = ctx.opts.mode === 'auto'
+		const sandboxWrite = spec.sandboxPolicy?.mode === 'workspace-write'
 		try {
-			return await orig(spec)
-		} catch (e) {
-			return recoverFromGrantWrite(orig, spec, e, ctx)
+			if (auto && root !== undefined) {
+				// Shallow back-fill first: the first command of a workspace has no
+				// capability ACE on its root yet, and the seam writes it only inside
+				// orig(spec) — the deterministic SID closes that gap.
+				await runPreCommandPasses(
+					root,
+					ctx.opts,
+					ctx.state,
+					ctx.collaborators,
+					Date.now(),
+					sandboxWrite,
+				)
+				await decideWorkspace(root, ctx.opts, ctx.state, ctx.collaborators)
+			}
+			try {
+				return await orig(spec)
+			} catch (e) {
+				return await recoverFromGrantWrite(orig, spec, e, ctx)
+			}
+		} finally {
+			// Post-command: the seam has now written the workspace capability grant
+			// (even across the repair+retry path), so the grant-dependent passes can
+			// see the capability SID they must back-fill. Fire-and-forget.
+			if (auto && root !== undefined) {
+				runPostCommandPasses(root, ctx.opts, ctx.state, ctx.collaborators, Date.now())
+			}
 		}
 	}
 }
@@ -687,3 +742,4 @@ async function recoverFromGrantWrite(
 	}
 	throw outcome.err
 }
+
