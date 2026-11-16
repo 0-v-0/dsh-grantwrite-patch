@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import os from 'node:os'
 import path, { join } from 'node:path'
@@ -237,6 +237,15 @@ test('deriveWorkspaceWriteSid: deterministic, canonical, official shape', async 
 		assert.equal(deriveWorkspaceWriteSid(dir.toUpperCase()), sid)
 		// Different directory -> different SID.
 		assert.notEqual(deriveWorkspaceWriteSid(SCRATCH_ROOT), sid)
+		// Matches the official derivation when the host package is resolvable.
+		const { defaultHostBases, resolveHostModule } = await import('../src/host-resolve.ts')
+		const official = resolveHostModule('@deepseek-ai/dsh-sandbox-windows-acl', defaultHostBases())
+		if (official !== undefined) {
+			const mod = (await import(official)) as { workspaceWriteSid?: (p: string) => string }
+			if (typeof mod.workspaceWriteSid === 'function') {
+				assert.equal(sid, mod.workspaceWriteSid(realpathSync.native(dir)))
+			}
+		}
 	} finally {
 		rmSync(dir, { force: true, recursive: true })
 	}
@@ -407,5 +416,4 @@ test('resolveSandboxScript returns null without the sandbox package', () => {
 		rmSync(tmp, { force: true, recursive: true })
 	}
 })
-
 
