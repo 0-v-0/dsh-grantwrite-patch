@@ -27,8 +27,7 @@
 // persistent ACL problem is never masked.
 
 import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, statSync } from 'node:fs'
-import { createRequire } from 'node:module'
+import { existsSync, mkdirSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type { CapabilityRepairOutcome } from './capability-repair.ts'
@@ -49,6 +48,7 @@ import {
 } from './background.ts'
 import { defaultRepoRoots, defaultStoreDirs, type LowLabelOutcome } from './low-label-repair.ts'
 import { installPatch, loadPreload, sweepStaleTempArtifacts } from './patch.ts'
+import { defaultHostBases, resolveHostModule } from './host-resolve.ts'
 import { probeWorkspaceSize, type ProbeResult } from './size-probe.ts'
 
 export const name = 'dsh-grantwrite-patch'
@@ -92,59 +92,29 @@ export function resolveDshHome(env: Record<string, string | undefined> = process
 	return path.resolve(expandHomePath(base))
 }
 
-/** Candidate bases for resolving the host packages. */
-function defaultBases(): string[] {
-	const bases: string[] = []
-	if (typeof process.argv[1] === 'string' && process.argv[1]) {
-		bases.push(process.argv[1])
-	}
-	try {
-		bases.push(process.cwd())
-	} catch {
-		/* cwd may be deleted */
-	}
-	return bases
-}
-
-/** createRequire for a file path or a directory. */
-function makeRequire(base: string) {
-	try {
-		if (statSync(base).isDirectory()) {
-			return createRequire(path.join(base, '__plugin_resolve__.cjs'))
-		}
-	} catch {
-		/* treat as a file path */
-	}
-	return createRequire(base)
-}
-
 /**
  * Resolve the bundled diagnose script from the sandbox package assets
  * (@deepseek-ai/dsh-sandbox-windows-acl ships assets/diagnose-windows-sandbox-acl
  * since 0.2.0-rc.2). Returns null when the package (or its assets) is absent — the
  * repair path then fails closed and the FFI patch carries the command.
+ *
+ * The lookup enters the pnpm virtual store ({@link resolveHostModule}): resolving
+ * straight from the CLI entry misses host packages that ARE installed.
  */
-export function resolveSandboxScript(bases: string[] = defaultBases()): string | null {
-	for (const base of bases) {
-		try {
-			const req = makeRequire(base)
-			const entry = req.resolve('@deepseek-ai/dsh-sandbox-windows-acl')
-			const pkgRoot = path.dirname(path.dirname(entry)) // packageRoot/lib/index.js
-			const script = path.join(
-				pkgRoot,
-				'assets',
-				'diagnose-windows-sandbox-acl',
-				'scripts',
-				'diagnose-windows-sandbox-acl.ps1',
-			)
-			if (existsSync(script)) {
-				return script
-			}
-		} catch {
-			/* try next base */
-		}
+export function resolveSandboxScript(bases: string[] = defaultHostBases()): string | null {
+	const entry = resolveHostModule('@deepseek-ai/dsh-sandbox-windows-acl', bases)
+	if (entry === undefined) {
+		return null
 	}
-	return null
+	const pkgRoot = path.dirname(path.dirname(entry)) // packageRoot/lib/index.js
+	const script = path.join(
+		pkgRoot,
+		'assets',
+		'diagnose-windows-sandbox-acl',
+		'scripts',
+		'diagnose-windows-sandbox-acl.ps1',
+	)
+	return existsSync(script) ? script : null
 }
 
 export function resolveConfig(config: RepairConfig = {}): ResolvedConfig {
@@ -744,4 +714,3 @@ async function recoverFromGrantWrite(
 	}
 	throw outcome.err
 }
-

@@ -497,12 +497,44 @@ function wrapApiTable(api) {
 async function patchSandboxTableAsync() {
 	const { createRequire } = require('node:module')
 	const { pathToFileURL } = require('node:url')
+	const fs = require('node:fs')
+	const path = require('node:path')
+	// 解析基准：DSH 入口与 cwd，各自展开为其 node_modules、pnpm 虚拟存储的
+	// hoist 根（<...>/node_modules/.pnpm/node_modules）以及全部祖先目录的同名
+	// 位置。pnpm 严格布局下 argv[1] 只看得见 CLI 自己的依赖，沙箱包只在这些
+	// 存储根里可见——只拿 argv[1] 做 createRequire 必然 MODULE_NOT_FOUND。
 	const bases = []
+	const pushRoot = (root) => {
+		if (root && !bases.includes(root)) {
+			bases.push(root)
+		}
+	}
+	const expand = (base) => {
+		let dir
+		try {
+			dir = fs.statSync(base).isDirectory() ? base : path.dirname(base)
+		} catch {
+			dir = path.dirname(base)
+		}
+		pushRoot(dir)
+		pushRoot(path.join(dir, 'node_modules'))
+		pushRoot(path.join(dir, 'node_modules', '.pnpm', 'node_modules'))
+		let cur = dir
+		for (let i = 0; i < 32; i += 1) {
+			const parent = path.dirname(cur)
+			if (parent === cur) {
+				break
+			}
+			cur = parent
+			pushRoot(path.join(cur, 'node_modules'))
+			pushRoot(path.join(cur, 'node_modules', '.pnpm', 'node_modules'))
+		}
+	}
 	if (typeof process.argv[1] === 'string' && process.argv[1]) {
-		bases.push(process.argv[1])
+		expand(process.argv[1])
 	}
 	try {
-		bases.push(process.cwd())
+		expand(process.cwd())
 	} catch {
 		/* cwd 可能已被删除 */
 	}
@@ -512,13 +544,20 @@ async function patchSandboxTableAsync() {
 			return false
 		}
 		try {
-			const req = createRequire(bases[i])
+			const req = createRequire(path.join(bases[i], '__preload_resolve__.cjs'))
 			const entry = req.resolve('@deepseek-ai/dsh-sandbox-windows-acl')
+			// koffi 优先从其宿主包自身解析（pnpm 下依赖与包同处存储目录），
+			// 退回当前基准。
+			const owner = createRequire(entry)
 			koffiResolver = () => {
 				try {
-					return req('koffi')
+					return owner('koffi')
 				} catch {
-					return null
+					try {
+						return req('koffi')
+					} catch {
+						return null
+					}
 				}
 			}
 			const mod = await import(pathToFileURL(entry).href)
