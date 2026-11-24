@@ -69,22 +69,21 @@ export async function runPreCommandPasses(
 	opts: ResolvedConfig,
 	state: RecoveryState,
 	hooks: ApplyDeps,
-	now: number,
-	sandboxWrite: boolean,
+	pass: { at: number; sandboxWrite: boolean },
 ): Promise<void> {
 	try {
 		const last = state.capabilityRepaired.get(root)
-		if (last !== undefined && now - last < opts.probeCooldownMs) {
+		if (last !== undefined && pass.at - last < opts.probeCooldownMs) {
 			return
 		}
-		const sid = shallowCapabilitySid(root, hooks, sandboxWrite)
+		const sid = shallowCapabilitySid(root, hooks, pass.sandboxWrite)
 		if (sid === '') {
 			return
 		}
 		state.capabilityRepaired.set(root, Date.now())
 		const capability = hooks.capabilityRepairer
 			? await hooks.capabilityRepairer(root, { timeoutMs: opts.repairTimeoutMs })
-			: repairCapabilityTree(root, { timeoutMs: opts.repairTimeoutMs, sids: [sid] })
+			: repairCapabilityTree(root, { sids: [sid], timeoutMs: opts.repairTimeoutMs })
 		if (capability.fixed.length > 0) {
 			console.log(
 				`[dsh-grantwrite-patch] capability backfill ${root}: fixed ${capability.fixed.length} dir(s), skipped ${capability.skipped}`,
@@ -96,8 +95,8 @@ export async function runPreCommandPasses(
 				((workspace: string, passOpts: { timeoutMs?: number; sid?: string }) =>
 					repairProtectedDaclTree(workspace, { ...passOpts, recurse: false }))
 			const protectedOutcome = await runner(root, {
-				timeoutMs: opts.repairTimeoutMs,
 				sid,
+				timeoutMs: opts.repairTimeoutMs,
 			})
 			if (protectedOutcome.fixed.length > 0) {
 				console.log(
@@ -129,9 +128,9 @@ export function runPostCommandPasses(
 	opts: ResolvedConfig,
 	state: RecoveryState,
 	hooks: ApplyDeps,
-	now: number,
 ): void {
 	try {
+		const now = Date.now()
 		const sidOf = hooks.capabilitySid ?? workspaceCapabilitySid
 		if (sidOf(root) === '') {
 			return

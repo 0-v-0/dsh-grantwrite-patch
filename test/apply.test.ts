@@ -164,7 +164,7 @@ test('apply: grant-dependent back-fill runs after the command, never before', as
 			},
 			protectedRunner: async () => {
 				order.push('protected')
-				return { fixed: [], errors: [], seen: 0 }
+				return { errors: [], fixed: [], seen: 0 }
 			},
 			runner: async () => ({ ok: true }),
 		},

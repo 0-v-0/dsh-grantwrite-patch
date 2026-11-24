@@ -47,7 +47,13 @@ import {
 	scheduleStoreRepair,
 } from './background.ts'
 import { defaultRepoRoots, defaultStoreDirs, type LowLabelOutcome } from './low-label-repair.ts'
-import { installPatch, loadPreload, sweepStaleTempArtifacts } from './patch.ts'
+import {
+	ensureNodeOptions,
+	installPatch,
+	loadPreload,
+	removeNodeOptions,
+	sweepStaleTempArtifacts,
+} from './patch.ts'
 import { defaultHostBases, resolveHostModule } from './host-resolve.ts'
 import { probeWorkspaceSize, type ProbeResult } from './size-probe.ts'
 
@@ -526,7 +532,7 @@ export function annotateError(err: unknown, root: string, recap: string | undefi
 // ---------------------------------------------------------------------------
 // FFI patch installation lives in ./patch.ts; re-exported for the host surface.
 
-export { ensureNodeOptions, pickPreloadPath } from './patch.ts'
+export { ensureNodeOptions, pickPreloadPath, removeNodeOptions } from './patch.ts'
 
 /**
  * Repair the ACL then retry `run`, once per attempt. Sequential by design — each
@@ -613,10 +619,10 @@ export function apply(ctx: CtxLike, config: RepairConfig = {}, deps: ApplyDeps =
 	}
 
 	shell[method] = wrapShell(orig, {
+		collaborators: { ...deps, labelProbe, probe, runner },
 		opts,
 		runner,
 		state,
-		collaborators: { ...deps, labelProbe, probe, runner },
 	})
 }
 
@@ -643,19 +649,26 @@ function wrapShell(
 		const root = resolveRoot(spec)
 		const auto = ctx.opts.mode === 'auto'
 		const sandboxWrite = spec.sandboxPolicy?.mode === 'workspace-write'
+		// Child preload is scoped to the commands that can actually hit the
+		// sandbox grant (workspace-write). Read-only / danger-full-access runs
+		// spawn no ACL seam, and leaving --require in the environment would
+		// inject the patch into every later node child (hooks, builds).
+		if (process.platform === 'win32') {
+			if (sandboxWrite) {
+				ensureNodeOptions()
+			} else {
+				removeNodeOptions()
+			}
+		}
 		try {
 			if (auto && root !== undefined) {
 				// Shallow back-fill first: the first command of a workspace has no
 				// capability ACE on its root yet, and the seam writes it only inside
 				// orig(spec) — the deterministic SID closes that gap.
-				await runPreCommandPasses(
-					root,
-					ctx.opts,
-					ctx.state,
-					ctx.collaborators,
-					Date.now(),
+				await runPreCommandPasses(root, ctx.opts, ctx.state, ctx.collaborators, {
+					at: Date.now(),
 					sandboxWrite,
-				)
+				})
 				await decideWorkspace(root, ctx.opts, ctx.state, ctx.collaborators)
 			}
 			try {
@@ -668,7 +681,7 @@ function wrapShell(
 			// (even across the repair+retry path), so the grant-dependent passes can
 			// see the capability SID they must back-fill. Fire-and-forget.
 			if (auto && root !== undefined) {
-				runPostCommandPasses(root, ctx.opts, ctx.state, ctx.collaborators, Date.now())
+				runPostCommandPasses(root, ctx.opts, ctx.state, ctx.collaborators)
 			}
 		}
 	}

@@ -10,6 +10,7 @@ import {
 	ensureNodeOptions,
 	makeRecoveryState,
 	pickPreloadPath,
+	removeNodeOptions,
 	resolveConfig,
 	resolveSandboxScript,
 } from '../src/index.ts'
@@ -255,29 +256,29 @@ test('runPreCommandPasses: derives the SID before the first grant, repairs, then
 	const opts = resolveConfig({ probeCooldownMs: 60000 })
 	const state = makeRecoveryState()
 	let capabilityCalls = 0
-	let protectedCalls: Array<string | undefined> = []
+	let protectedCalls: (string | undefined)[] = []
 	const hooks = {
 		capabilityRepairer: () => {
 			capabilityCalls += 1
 			return { fixed: [], skipped: 0 }
 		},
+		capabilitySid: () => '',
 		protectedShallowRunner: async (_root: string, passOpts: { sid?: string }) => {
 			protectedCalls.push(passOpts.sid)
-			return { fixed: [], errors: [], seen: 0 }
+			return { errors: [], fixed: [], seen: 0 }
 		},
-		capabilitySid: () => '',
 	}
 	// Read-only / ungranted: nothing to do without a workspace-write spec.
-	await runPreCommandPasses('R', opts, state, hooks, Date.now(), false)
+	await runPreCommandPasses('R', opts, state, hooks, { at: Date.now(), sandboxWrite: false })
 	assert.equal(capabilityCalls, 0)
 	assert.equal(protectedCalls.length, 0)
 	// workspace-write spec: the derived SID stands in for the missing grant.
-	await runPreCommandPasses('R', opts, state, hooks, Date.now(), true)
+	await runPreCommandPasses('R', opts, state, hooks, { at: Date.now(), sandboxWrite: true })
 	assert.equal(capabilityCalls, 1)
 	assert.equal(protectedCalls.length, 1)
 	assert.match(protectedCalls[0] ?? '', /^S-1-4-\d+-\d+$/)
 	// Cooldown: a second command in the window does no extra work.
-	await runPreCommandPasses('R', opts, state, hooks, Date.now(), true)
+	await runPreCommandPasses('R', opts, state, hooks, { at: Date.now(), sandboxWrite: true })
 	assert.equal(capabilityCalls, 1)
 	// Once the seam has granted the workspace, the root's own SID wins.
 	const grantedState = makeRecoveryState()
@@ -291,11 +292,10 @@ test('runPreCommandPasses: derives the SID before the first grant, repairs, then
 			capabilitySid: () => 'S-1-4-7-8',
 			protectedShallowRunner: async (_root: string, passOpts: { sid?: string }) => {
 				grantedSids.push(passOpts.sid ?? '')
-				return { fixed: [], errors: [], seen: 0 }
+				return { errors: [], fixed: [], seen: 0 }
 			},
 		},
-		Date.now(),
-		true,
+		{ at: Date.now(), sandboxWrite: true },
 	)
 	assert.deepEqual(grantedSids, ['S-1-4-7-8'])
 })
@@ -307,35 +307,35 @@ test('runPostCommandPasses: skips while the workspace has no capability grant, t
 	let protectedCalls = 0
 	let sid = ''
 	const hooks = {
+		capabilitySid: () => sid,
 		deepRunner: async () => {
 			deepCalls += 1
 			return { fixed: [], skipped: 0 }
 		},
 		protectedRunner: async () => {
 			protectedCalls += 1
-			return { fixed: [], errors: [], seen: 0 }
+			return { errors: [], fixed: [], seen: 0 }
 		},
-		capabilitySid: () => sid,
 	}
 	// Before the command: no grant -> nothing to back-fill, no cooldown burned.
-	runPostCommandPasses('R', opts, state, hooks, Date.now())
+	runPostCommandPasses('R', opts, state, hooks)
 	await wait(20)
 	assert.equal(deepCalls, 0)
 	assert.equal(protectedCalls, 0)
 	// After the command: the grant exists -> both passes fire once.
 	sid = 'S-1-4-1-2'
-	runPostCommandPasses('R', opts, state, hooks, Date.now())
+	runPostCommandPasses('R', opts, state, hooks)
 	await wait(20)
 	assert.equal(deepCalls, 1)
 	assert.equal(protectedCalls, 1)
 	// Inside the cooldown: no repeat.
-	runPostCommandPasses('R', opts, state, hooks, Date.now())
+	runPostCommandPasses('R', opts, state, hooks)
 	await wait(20)
 	assert.equal(deepCalls, 1)
 	assert.equal(protectedCalls, 1)
 	// deepScan/protectedDaclScan off: never scheduled.
 	const offOpts = resolveConfig({ deepScan: false, protectedDaclScan: false })
-	runPostCommandPasses('R2', offOpts, makeRecoveryState(), { ...hooks, capabilitySid: () => 'S-1-4-1-2' }, Date.now())
+	runPostCommandPasses('R2', offOpts, makeRecoveryState(), { ...hooks, capabilitySid: () => 'S-1-4-1-2' })
 	await wait(20)
 	assert.equal(deepCalls, 1)
 	assert.equal(protectedCalls, 1)
@@ -357,6 +357,25 @@ test('ensureNodeOptions injects exactly once', () => {
 		const arg = `--require=${pickPreloadPath()}`
 		const hits = after.split(/\s+/).filter((s) => s === arg).length
 		assert.equal(hits, 1)
+	} finally {
+		process.env.NODE_OPTIONS = before
+	}
+})
+
+test("removeNodeOptions drops only this plugin's own require", () => {
+	const before = process.env.NODE_OPTIONS ?? ''
+	try {
+		process.env.NODE_OPTIONS = '--max-old-space-size=2048'
+		ensureNodeOptions()
+		assert.ok((process.env.NODE_OPTIONS ?? '').includes('--require='))
+		removeNodeOptions()
+		assert.equal(process.env.NODE_OPTIONS, '--max-old-space-size=2048')
+		removeNodeOptions()
+		assert.equal(process.env.NODE_OPTIONS, '--max-old-space-size=2048')
+		process.env.NODE_OPTIONS = ''
+		ensureNodeOptions()
+		removeNodeOptions()
+		assert.equal(process.env.NODE_OPTIONS, undefined)
 	} finally {
 		process.env.NODE_OPTIONS = before
 	}
