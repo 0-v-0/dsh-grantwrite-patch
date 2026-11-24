@@ -128,26 +128,54 @@ export function sweepStaleTempArtifacts(maxAgeDays = 7, base?: string): number {
 	return reclaimed
 }
 
-/** Make every node child process spawned from here preload the patch. Idempotent. */
-export function ensureNodeOptions(base?: string): void {
-	const arg = `--require=${pickPreloadPath(base)}`
-	// Drop an earlier copy of this plugin's require (the scratch dir may have
-	// moved between the workspace and the temp fallback) before appending the
-	// current one, so repeated calls never stack.
+/** Parts of NODE_OPTIONS that are not this plugin's own `--require` entries. */
+function foreignNodeOptionParts(base?: string): string[] {
+	// An earlier copy of this plugin's require is dropped as well: the scratch
+	// dir may have moved between the workspace and the temp fallback.
 	const own = new Set([PRELOAD, ...ownPreloadCopies(base)])
-	const kept = (process.env.NODE_OPTIONS ?? '')
+	return (process.env.NODE_OPTIONS ?? '')
 		.split(/\s+/)
 		.filter(
 			(part) =>
 				part !== '' &&
 				!(part.startsWith('--require=') && own.has(part.slice('--require='.length))),
 		)
-	kept.push(arg)
+}
+
+/** Make every node child process spawned from here preload the patch. Idempotent. */
+export function ensureNodeOptions(base?: string): void {
+	const kept = foreignNodeOptionParts(base)
+	kept.push(`--require=${pickPreloadPath(base)}`)
 	process.env.NODE_OPTIONS = kept.join(' ')
 }
 
-/** Install the FFI patch into this process and its children. Never throws. */
-export function installPatch(base?: string): boolean {
+/**
+ * Drop this plugin's own require from NODE_OPTIONS, leaving other options alone.
+ *
+ * Only sandboxed workspace-write commands need the child preload (the FFI patch
+ * is what makes the sandbox's grantWrite degrade instead of failing), so the
+ * variable must not linger for commands the sandbox never confines: a stale
+ * preload is injected into every node child of every later command, including
+ * hooks and builds run with no sandbox at all.
+ */
+export function removeNodeOptions(base?: string): void {
+	const kept = foreignNodeOptionParts(base)
+	if (kept.length === 0) {
+		delete process.env.NODE_OPTIONS
+		return
+	}
+	process.env.NODE_OPTIONS = kept.join(' ')
+}
+
+/**
+ * Install the FFI patch in this process. Never throws.
+ *
+ * @param base workspace root holding `.dsh-tmp` (default: process.cwd())
+ * @param injectNodeOptions also preload the patch in node children; the shell
+ *   wrapper injects per command instead (only workspace-write runs), so the
+ *   default is off
+ */
+export function installPatch(base?: string, injectNodeOptions = false): boolean {
 	const preload = loadPreload()
 	if (!preload) {
 		return false
@@ -155,7 +183,9 @@ export function installPatch(base?: string): boolean {
 	try {
 		preload.clearDegradedState()
 		preload.install() // idempotent (guarded); koffi hook + shared api-table wrap
-		ensureNodeOptions(base)
+		if (injectNodeOptions) {
+			ensureNodeOptions(base)
+		}
 		return true
 	} catch {
 		return false
