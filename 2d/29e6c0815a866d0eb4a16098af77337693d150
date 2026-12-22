@@ -1,0 +1,33 @@
+src/preload.cts
+  s_020d36007f3286::t_784a150885e73f 149-153,157,164-166,168,170,327-332,684,687
+cordis.patch.yml
+  s_020d36007f3286::t_784a150885e73f 28-39
+README.zh.md
+  s_020d36007f3286::t_784a150885e73f 87,122
+src/types.ts
+  s_020d36007f3286::t_784a150885e73f 67-80,82,118
+src/index.ts
+  s_020d36007f3286::t_784a150885e73f 150-152,156-166,170-173,175,617
+package.json
+  s_020d36007f3286::t_784a150885e73f 41
+README.md
+  s_020d36007f3286::t_784a150885e73f 87,122
+test/integrity.test.ts
+  s_020d36007f3286::t_784a150885e73f 1-85
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6+huawei.5",
+  "base_commit_sha": "2d29e6c0815a866d0eb4a16098af77337693d150",
+  "prompts": {},
+  "sessions": {
+    "s_020d36007f3286": {
+      "agent_id": {
+        "tool": "deepseek-harness",
+        "id": "session-069a60cf-bc9d-42d2-8c50-631ac1103454",
+        "model": "maas-deepseek-v4.1-flash-tencent-codeagent"
+      },
+      "human_author": "0-v-0 <kduice@qq.com>"
+    }
+  }
+}
