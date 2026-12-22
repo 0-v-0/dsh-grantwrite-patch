@@ -1,0 +1,20 @@
+cordis.patch.yml
+  h_c20d01481bad83 28-33
+src/index.ts
+  h_c20d01481bad83 30,134,154-168,607
+src/preload.cts
+  h_c20d01481bad83 149-177,325-330,683-684
+src/types.ts
+  h_c20d01481bad83 66-76,112
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6+huawei.5",
+  "base_commit_sha": "775e91bb1b7787825ce1c852e3067d20da20d408",
+  "prompts": {},
+  "humans": {
+    "h_c20d01481bad83": {
+      "author": "0-v-0 <kduice@qq.com>"
+    }
+  }
+}
