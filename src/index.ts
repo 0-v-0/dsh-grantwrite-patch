@@ -27,7 +27,7 @@
 // persistent ACL problem is never masked.
 
 import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type { CapabilityRepairOutcome } from './capability-repair.ts'
@@ -147,6 +147,32 @@ export function resolveConfig(config: RepairConfig = {}): ResolvedConfig {
 		storeDirs: defaultStoreDirs(),
 		storeFullScan: false,
 		...config,
+		// No config schema guards this field: a typo must not silently change a
+		// security-relevant level, so anything but the exact opt-in reads as auto.
+		integrity: normalizeIntegrity(config.integrity),
+	}
+}
+
+/** Integrity policy for a confined command: only the exact opt-in leaves the
+ * token at its ambient level; every other value (absent, unknown, typo) is the
+ * upstream auto policy. */
+export function normalizeIntegrity(value: unknown): 'auto' | 'ambient' {
+	return value === 'ambient' ? 'ambient' : 'auto'
+}
+
+/** Publish the profile's integrity policy where the preload can read it. The
+ * value comes from the profile (cordis patch), never from an environment
+ * variable: children only inherit the resulting state file. */
+export function publishIntegrity(opts: Pick<ResolvedConfig, 'integrity' | 'enable'>): void {
+	try {
+		const dir = path.join(resolveDshHome(), 'grantwrite-patch')
+		mkdirSync(dir, { recursive: true })
+		writeFileSync(
+			path.join(dir, 'integrity.state'),
+			opts.integrity === 'ambient' && opts.enable ? 'ambient' : 'auto',
+		)
+	} catch {
+		/* best effort: a missing file keeps the upstream auto policy */
 	}
 }
 
@@ -588,6 +614,7 @@ export function apply(ctx: CtxLike, config: RepairConfig = {}, deps: ApplyDeps =
 		return
 	}
 	const opts = resolveConfig(config)
+	publishIntegrity(opts)
 	if (!opts.enable) {
 		return
 	}

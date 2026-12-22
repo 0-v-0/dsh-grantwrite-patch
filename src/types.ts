@@ -64,6 +64,23 @@ export interface RepairConfig {
 	 * probeCooldownMs cache. Default true. */
 	protectedDaclScan?: boolean
 	/**
+	 * Integrity level the confined command runs at, as the *policy* this plugin
+	 * applies to the sandbox's SetTokenInformation(TokenIntegrityLevel) call:
+	 *   auto (default): upstream dsh behaviour — lower the token to Low so the
+	 *     grant's Low label + no-write-up stay effective, except where the label
+	 *     could not be applied (degraded host), where lowering would make the
+	 *     workspace unwritable and the preload skips it.
+	 *   ambient: never lower the token; the command keeps the host's own
+	 *     integrity (Medium for a normal logon, High when dsh runs elevated) and
+	 *     the write boundary rests on the WRITE_RESTRICTED SIDs + ACLs, as in
+	 *     Codex's Windows sandbox. A pre-existing unlabeled subdir inside the
+	 *     workspace (one that never inherited the Low label) stays writable.
+	 * The level cannot be *raised*: an unelevated token holds no
+	 * SeRelabelPrivilege, so High is not a value this option can request.
+	 * Configure from the profile, never from an environment variable.
+	 */
+	integrity?: 'auto' | 'ambient'
+	/**
 	 * Low-integrity label cascade repair (TS5033 family): at plugin start,
 	 * background-repair labeled native binaries in the pnpm store (reverse
 	 * mapped from repo node_modules via fsutil hardlink list, PE-verified,
@@ -98,6 +115,7 @@ export interface ResolvedConfig extends RepairConfig {
 	deepScan: boolean
 	protectedDaclScan: boolean
 	lowLabelRepair: boolean
+	integrity: 'auto' | 'ambient'
 	storeFullScan: boolean
 	storeDirs: string[]
 	repoScanRoots: string[]

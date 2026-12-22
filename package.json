@@ -38,7 +38,7 @@
 		"patch:acl": "node scripts/patch-acl.ts",
 		"prepare": "git-hooks install",
 		"prepublishOnly": "pnpm build && pnpm test",
-		"test": "node test/host-resolve.test.ts && node test/pe.test.ts && node test/low-label-repair.test.ts && node test/apply.test.ts && node test/index.test.ts && node test/strategy.test.ts && node test/size-probe.test.ts && node test/capability-repair.test.ts && node test/protected-dacl-repair.test.ts",
+		"test": "node test/host-resolve.test.ts && node test/pe.test.ts && node test/low-label-repair.test.ts && node test/apply.test.ts && node test/index.test.ts && node test/strategy.test.ts && node test/size-probe.test.ts && node test/capability-repair.test.ts && node test/protected-dacl-repair.test.ts && node test/integrity.test.ts",
 		"typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json"
 	},
 	"devDependencies": {

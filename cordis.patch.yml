@@ -25,6 +25,18 @@
         # only, no proactive repair. repair: legacy behaviour (error-path
         # repair+retry only, FFI patch disabled).
         mode: auto
+        # Integrity policy for confined commands. auto (default): upstream dsh
+        # lowers the token to Low so the grant's Low label + no-write-up stay
+        # effective, except on a host that could not apply the label — there
+        # lowering would make the workspace unwritable and is skipped.
+        # ambient: never lower the token; the command keeps the host's own
+        # integrity (Medium for a normal logon) and the write boundary rests on
+        # the WRITE_RESTRICTED SID intersection + ACLs, matching Codex's Windows
+        # sandbox. Pre-existing unlabeled workspace subdirs stay writable and no
+        # ACL/label repair is needed. High cannot be requested: raising a token
+        # needs SeRelabelPrivilege, which an unelevated token does not hold. The
+        # profile config is the only source of this policy.
+        integrity: auto
         # Workspace object count (files+dirs) at or above which a proactive
         # repair is triggered.
         objectThreshold: 20000
