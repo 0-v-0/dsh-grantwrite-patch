@@ -84,6 +84,7 @@ dsh plugin --profile web add .
       grantFallback: true      # 诊断脚本不可用/失败时回退裸 icacls grant；磁盘根拒绝
       deepScan: true           # 后台全树 capability 补授（fix-delete-acl.ts --all 等效）
       lowLabelRepair: true     # Low label 连锁修复（store 后台去污 + 命令前 node_modules 重链接）
+      integrity: auto          # auto | ambient —— 受限令牌完整性策略（见安全模型）
       # storeDirs: [<store root>/v11/files]       # pnpm store 内容目录；默认 env/pnpm store path/常见路径
       # repoScanRoots: [<repos root>]             # 反向映射扫描的仓库根
       # storeFullScan: false    # 额外全扫 store 每个文件（慢）；默认只反向映射
@@ -118,7 +119,7 @@ patchedDependencies:
 ## 安全模型
 
 - **patch 路径**：不改任何系统 ACL、无持久副作用；保留 `WRITE_RESTRICTED` 受限令牌、capability SID Allow ACE、world SID `FILE_DELETE_CHILD` Deny。失去的仅是 Low 完整性标签这一层纵深（子进程 Medium），且仅在本来打不上标签的环境发生。
-- **repair 路径**：修复范围由脚本的 `-AllowRoot` 硬边界约束：只改目标目录或严格在其内部的对象；reparse 点与托管应用树拒绝；deny ACE 永不删除；每次改动先备份、后重读验证，失败回滚本批改动。
+- **完整性策略**（`integrity`）：`auto` 保持上游的 Low 令牌，让 grant 的可继承 Low 标签 + no-write-up 继续生效；打不上标签的主机自动跳过降级——那里把子进程降成 Low 会完全写不了工作区。`ambient` 永不降令牌：命令保持宿主自身的完整性级别（普通登录为 Medium，dsh 提权运行时为 High），写边界落在 `WRITE_RESTRICTED` SID 交集 + ACL 上，因此工作区里原本就没有标签的子目录仍可写。两档都不提升完整性——那需要 `SeRelabelPrivilege`，未提权令牌没有。该选择来自 profile，只经由发布的状态文件传给子进程，绝不经环境变量。
 - **grant 回退**（`grantFallback`）：脚本不可用或失败时跑裸 `icacls <root> /grant "<user>:(OI)(CI)F`。**磁盘根硬拒**（`isDriveRoot`：`D:\` 等盘根拒绝，只授权真实工作区）；不碰继承策略、不删 deny ACE；可 `icacls <root> /remove:g "<user>"` 回滚。脚本优先（更安全：有 `-AllowRoot` 边界+备份+验证），回退仅兜底。
 - **深层补授**（`deepScan`）：与浅层同一 capability-SID Allow，只是任意深度；每个命中目录补授前先复查（已修过的跳过），保持幂等、不扩大授权。`/T` 扫描在后台，不会卡住命令路径；超时扫描会报告、下个窗口重试。
 - **Low label 修复**（`lowLabelRepair`）：只处理被标为 Low 的**可执行 PE**（MZ → e_lfanew → `PE\0\0` + Machine 三级校验，杜绝误重建）；store 替换用临时兄弟副本 + 原子改名（`MoveFileEx` REPLACE 语义），内容一致、inode 换新，旧 inode 在其他硬链接点继续存在，无删除窗口、不破坏 install 并发；命令前重链接先验证 store 目标已清洁，未收敛则跳过、下个命令续。node_modules 目录自身被标（严格硬化工作区）时重链接无济于事——新硬链接继承目录标——如实报告 blocked，不假装修复。插件进程不提升 token、不改任何系统策略。

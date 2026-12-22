@@ -417,6 +417,19 @@
 			}
 		},
 		{
+			// src/preload.cts is the child-process preload core: it compiles to
+			// lib/preload.cjs, which is copied on its own into a space-free
+			// scratch dir and injected through NODE_OPTIONS (see
+			// src/patch.ts pickPreloadPath). A copy that requires sibling
+			// modules would break, so the file must stay a single
+			// self-contained CommonJS module and cannot be split; the size
+			// limit is a warn-only splitting hint, not a CI gate.
+			"files": ["src/preload.cts"],
+			"rules": {
+				"max-lines": "off"
+			}
+		},
+		{
 			// Size limits are nudges for source, not for tests: specs are
 			// legitimately long (fixtures, per-case describes) and splitting
 			// them on line count would only add churn.

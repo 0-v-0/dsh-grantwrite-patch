@@ -146,6 +146,37 @@ function stateFileSaysDegraded() {
 	return false
 }
 
+/** <DSH_HOME|~/.dsh>/grantwrite-patch/integrity.state: published by the host
+ * entry from the profile config ('ambient' = never lower the token,
+ * 'auto' = upstream Low lowering). The preload only reads that result file; it
+ * never reads an environment-variable switch. */
+function integrityFilePaths() {
+	const paths = []
+	try {
+		const path = require('node:path')
+		paths.push(path.join(resolveDshHome(), 'grantwrite-patch', 'integrity.state'))
+	} catch {
+		/* unresolvable home = not enabled */
+	}
+	return paths
+}
+
+/** True only for the exact 'ambient' opt-in; any other content (missing file,
+ * 'auto', a hand-edited value) reads as the upstream policy. */
+function ambientIntegrityEnabled() {
+	const fs = require('node:fs')
+	for (const p of integrityFilePaths()) {
+		try {
+			if (fs.readFileSync(p, 'utf8').trim() === 'ambient') {
+				return true
+			}
+		} catch {
+			/* missing file = not enabled */
+		}
+	}
+	return false
+}
+
 function markDegraded() {
 	if (!degraded) {
 		degraded = true
@@ -293,8 +324,13 @@ function wrapSetTokenInformation(orig) {
 	}
 	const wrapped = function setTokenInformation(token, informationClass, information, length) {
 		if (informationClass === TOKEN_INTEGRITY_LEVEL) {
+			// Criterion 0 (profile config, 'ambient'): keep the host's own
+			// integrity, never lower to Low; the write boundary is the
+			// WRITE_RESTRICTED SID intersection + ACLs, as in Codex's Windows
+			// sandbox. Raising the token is impossible from here (no
+			// SeRelabelPrivilege), so 'ambient' is the ceiling the policy can pick.
 			// 判据 1：状态文件 / 环境变量 / 进程标志（服务端观测到降级即写入）
-			if (isDegraded()) {
+			if (ambientIntegrityEnabled() || isDegraded()) {
 				return 1
 			}
 			// 判据 2（自包含的事实）：工作区当前有无 Low 标签。无标签 ⇒ 降级环境，Low 子进程
@@ -642,8 +678,10 @@ function install() {
 install()
 
 module.exports = {
+	ambientIntegrityEnabled,
 	clearDegradedState,
 	install,
+	integrityFilePaths,
 	isDegraded,
 	markDegraded,
 	patchKoffi,
