@@ -1,0 +1,33 @@
+package.json
+  s_a161f76211effa::t_c07261a85a978a 47
+  s_a161f76211effa::t_9dffa26d490c99 37-38,44-45,57-61
+.oxlintrc.json
+  s_a161f76211effa::t_b3879596a4b807 59,391-394
+.secretlintrc.json
+  h_c20d01481bad83 1-5
+scripts/oxlint-plugins/prefer-template-multi.ts
+  h_c20d01481bad83 83-84
+tsconfig.json
+  h_c20d01481bad83 16,19
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6+huawei.5",
+  "base_commit_sha": "5622faa2ef2baddae0f182d5d914d044ca488e67",
+  "prompts": {},
+  "humans": {
+    "h_c20d01481bad83": {
+      "author": "0-v-0 <kduice@qq.com>"
+    }
+  },
+  "sessions": {
+    "s_a161f76211effa": {
+      "agent_id": {
+        "tool": "deepseek-harness",
+        "id": "session-4e1d27f7-89de-4a16-b0b1-ab0f747b601c",
+        "model": "maas-deepseek-v4.1-flash-tencent-codeagent"
+      },
+      "human_author": "0-v-0 <kduice@qq.com>"
+    }
+  }
+}
