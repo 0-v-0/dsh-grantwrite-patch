@@ -55,11 +55,6 @@
 		"oxlint-tsgolint": "^7.1.2000",
 		"typescript": "^7.1.2"
 	},
-	"@0-v-0/git-hooks": {
-		"ignorePaths": [
-			"test/low-label-repair.test.ts"
-		]
-	},
 	"engines": {
 		"dsh": ">=0.2.0-rc.2",
 		"node": ">=22.18"

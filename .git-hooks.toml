@@ -1,0 +1,3 @@
+# Hook configuration (see git-hooks README: Configuration file)
+[ignore]
+paths = [ "test/low-label-repair.test.ts" ]
