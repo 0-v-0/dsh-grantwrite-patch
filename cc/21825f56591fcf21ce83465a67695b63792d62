@@ -1,0 +1,14 @@
+.git-hooks.toml
+  h_c20d01481bad83 1-3
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6+huawei.5",
+  "base_commit_sha": "cc21825f56591fcf21ce83465a67695b63792d62",
+  "prompts": {},
+  "humans": {
+    "h_c20d01481bad83": {
+      "author": "0-v-0 <kduice@qq.com>"
+    }
+  }
+}
