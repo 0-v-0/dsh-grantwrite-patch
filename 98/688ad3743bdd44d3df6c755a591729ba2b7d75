@@ -1,0 +1,14 @@
+package.json
+  h_c20d01481bad83 45-46,52-53,58-59
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6+huawei.5",
+  "base_commit_sha": "98688ad3743bdd44d3df6c755a591729ba2b7d75",
+  "prompts": {},
+  "humans": {
+    "h_c20d01481bad83": {
+      "author": "0-v-0 <kduice@qq.com>"
+    }
+  }
+}
