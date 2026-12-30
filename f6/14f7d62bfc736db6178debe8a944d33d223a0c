@@ -1,0 +1,16 @@
+README.md
+  h_c20d01481bad83 26,42,86
+README.zh.md
+  h_c20d01481bad83 26,42,86,125
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6+huawei.5",
+  "base_commit_sha": "f614f7d62bfc736db6178debe8a944d33d223a0c",
+  "prompts": {},
+  "humans": {
+    "h_c20d01481bad83": {
+      "author": "0-v-0 <kduice@qq.com>"
+    }
+  }
+}
